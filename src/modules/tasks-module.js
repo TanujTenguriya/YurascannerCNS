@@ -27,7 +27,7 @@ class TasksModule {
         this.taskStepCounter = 0;
     }
 
-    readTasksFromFile() {
+    async readTasksFromFile() {
         let filepath = path.join(__dirname, "..", "..", "input", "default-tasks.txt");
 
         // If a custom task file was provided, use it instead of the default one
@@ -35,16 +35,24 @@ class TasksModule {
             filepath = program.opts().taskfile;
         }
 
-        let tasks = fs.readFileSync(filepath).toString().split("\n");
+        let tasks = fs.readFileSync(filepath).toString().split(/\r?\n/);
+        let seen = new Set();
 
         for (let task of tasks) {
-            this.taskQueue.push([this.startUrl, task]);
+            let normalized = task.trim().toLowerCase();
+            if (seen.has(normalized)) {
+                continue;
+            }
+            if (await this.isTaskValid(task)) {
+                this.taskQueue.push([this.startUrl, task]);
+                seen.add(normalized);
+            }
         }
 
         fs.writeFileSync(path.join(__dirname, '../../output/autotasklist.txt'), JSON.stringify(this.taskQueue));
-        console.log(infoColor(`[INFO] ${this.taskQueue.length} tasks generated.`))
+        console.log(infoColor(`[INFO] ${this.taskQueue.length} tasks loaded and validated.`))
         console.log(infoColor(
-            `[INFO] Autotask generation finished! (Total elapsed time: ${this.statisticsModule.getElapsedTime()})`
+            `[INFO] Task queue ready! (Total elapsed time: ${this.statisticsModule.getElapsedTime()})`
         ));
     }
 
@@ -87,11 +95,18 @@ class TasksModule {
             return;
         }
         let pageTasks = await this.getTasks(newLabels);
+        let filteredTasks = [];
         for (let task of pageTasks) {
-            this.taskQueue.push([this.pageWrapper.saveTrace(), task]);
+            if (await this.isTaskValid(task)) {
+                filteredTasks.push(task);
+                this.taskQueue.push([this.pageWrapper.saveTrace(), task]);
+            }
         }
 
-        this.statisticsModule.logTaskGeneration(pageTasks, this.taskQueue.length);
+        this.statisticsModule.logTaskGeneration(filteredTasks, this.taskQueue.length);
+        if (filteredTasks.length !== pageTasks.length) {
+            console.log(infoColor(`[INFO] Filtered ${pageTasks.length - filteredTasks.length} invalid or duplicate auto-generated task(s).`));
+        }
     }
 
     async getNewLabelsAndPush() {
@@ -121,6 +136,29 @@ class TasksModule {
 
     async #parseReply(reply) {
         return reply.split('\n').filter((task) => task !== '');
+    }
+
+    async isTaskValid(task) {
+        if (!task || task.trim() === '') {
+            return false;
+        }
+
+        let normalized = task.trim().toLowerCase();
+        if (normalized.length < 5) {
+            return false;
+        }
+
+        if (/^(stop|exit|debug|todo|n\/a|none)$/i.test(normalized)) {
+            return false;
+        }
+
+        if (!program.opts().validateTasks) {
+            return true;
+        }
+
+        let prompt = `Task: "${task.trim()}"\nIs this a valid, actionable web application task? Answer only YES or NO.`;
+        let reply = await this.llmBridge.requestApiStateless(prompt);
+        return /^yes/i.test(reply.trim());
     }
 
     getCurrentTask() {

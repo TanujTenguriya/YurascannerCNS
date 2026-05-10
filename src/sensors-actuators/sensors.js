@@ -18,12 +18,20 @@ class Sensors {
         let forms = await this.pageWrapper.retryOnDestroyedContext(() => this.pageWrapper.getForms());
 
         this.abstractPage = '';
+        this.currentCandidates = [];
         actionsMapping.clear();
 
         // Create page representation string and lookup table by iterating over all relevant page elements
         for (let elem of clickableElements) {
             let id = actionsMapping.addAction(elem, 'clickable');
-            this.abstractPage += await this.clickableToString(elem, id) + '\n';
+            let text = await this.clickableToString(elem, id);
+            this.abstractPage += text + '\n';
+            this.currentCandidates.push({
+                id,
+                command: `CLICK ${id}`,
+                description: text,
+                type: 'clickable',
+            });
         }
 
         /*for (let elem of inputFields) {
@@ -33,8 +41,28 @@ class Sensors {
 
         for (let form of forms) {
             let id = actionsMapping.addAction(form, 'form');
-            this.abstractPage += await this.formToString(form, id) + '\n';
+            let text = await this.formToString(form, id);
+            this.abstractPage += text + '\n';
+            this.currentCandidates.push({
+                id,
+                command: `FILL & SUBMIT FORM ${id}`,
+                description: text,
+                type: 'form',
+            });
         }
+    }
+
+    getCandidateActions() {
+        return this.currentCandidates || [];
+    }
+
+    getCandidateListString() {
+        if (!this.currentCandidates || this.currentCandidates.length === 0) {
+            return '';
+        }
+        return this.currentCandidates
+            .map((candidate) => `${candidate.command} - ${candidate.description}`)
+            .join('\n');
     }
 
     async clickableToString(elem, idCounter = undefined) {

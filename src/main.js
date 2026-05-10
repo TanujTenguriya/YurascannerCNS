@@ -33,6 +33,9 @@ const MainModule = require('./modules/main-module'),
         .option('-p, --password <pass>', 'log in with the specified password')
         .option('-f, --taskfile <filepath>', 'use a custom task file instead of /input/default-tasks.txt')
         .option('-e, --eval <jsfile>', 'evaluate the crawler\'s performance using custom JS tests')
+        .option('-k, --topk <number>', 'use top-k candidate selection for decision making', 1)
+        .option('--validate-tasks', 'validate and filter tasks before execution')
+        .option('--audit', 'record explainability and audit information to the output directory')
         .parse();
 
     // Setup timeout after which the crawler is terminated

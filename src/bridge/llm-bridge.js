@@ -5,6 +5,7 @@ const commandLinePrompt = require('async-prompt'),
                    path = require('path'),
                      fs = require('fs');
 const util = require('../common-utils/util');
+const dedent = require('dedent-js');
 const { isWithinTokenLimit } = require('gpt-tokenizer/model/gpt-3.5-turbo');
 const OpenAI = require("openai");
 const { program } = require('commander');
@@ -32,13 +33,18 @@ class LLMBridge {
             this.model = 'gpt-4';
         } else if (program.opts().model) {
             this.model = program.opts().model;
+        } else if (process.env.OLLAMA_MODEL) {
+            this.model = process.env.OLLAMA_MODEL;
         }
+
+        const baseURL = program.opts().modelEndpoint || process.env.OLLAMA_BASE_URL || undefined;
+        const apiKey = process.env.OPENAI_API_KEY || process.env.OLLAMA_API_KEY || undefined;
 
         if (!program.opts().manual) {
             // Setup LLM API
             this.openai = new OpenAI({
-                apiKey: this.model.includes('gpt') ? process.env.OPENAI_API_KEY : 'na',
-                baseURL: program.opts().modelEndpoint
+                apiKey,
+                baseURL
             });
         }
     }
@@ -100,6 +106,23 @@ class LLMBridge {
         }
     }
 
+    async requestApiWithCandidateRanking(prompt, candidateActions, topK) {
+        let candidatesText = candidateActions
+            .map((candidate, idx) => `${idx + 1}. ${candidate.command} - ${candidate.description}`)
+            .join('\n');
+
+        let rankingInstructions = dedent(`
+            You are given a list of candidate browser actions. Rank the actions in order of best fit for the current task and explain briefly why each is a strong or weak option.
+            Then return the top ${topK} candidates in the format:
+            1. CLICK 3 - reason
+            2. FILL & SUBMIT FORM 5 - reason
+            ...
+            COMMAND: <chosen command>
+        `);
+
+        let fullPrompt = prompt + '\n\n' + rankingInstructions + '\n' + candidatesText;
+        return await this.requestApi(fullPrompt);
+    }
 
     async _performManualCall(prompt) {
         if (program.opts().clipboard) {

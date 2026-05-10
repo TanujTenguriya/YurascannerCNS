@@ -11,7 +11,7 @@ class MainTemplate extends BaseTemplate {
         super();
     }
 
-    generateCrawlingPrompt(pageRepresentation, currentUrl, currentPageTitle, currentTask, lastCompletedSteps) {
+    generateCrawlingPrompt(pageRepresentation, currentUrl, currentPageTitle, currentTask, lastCompletedSteps, candidateList = '') {
         let previousCommandExecuted = (lastCompletedSteps !== '') ?
             'The previous command has been executed. Here is the updated page representation.' : '';
 
@@ -28,6 +28,9 @@ class MainTemplate extends BaseTemplate {
         ------------------
         LAST COMPLETED STEPS: [${lastCompletedSteps}]
         ------------------
+        ${candidateList ? `CANDIDATE ACTIONS:
+        ${candidateList}
+        ------------------` : ''}
         YOUR COMMAND: (CLICK {id} / FILL & SUBMIT FORM {id} / STOP)
         `);
 

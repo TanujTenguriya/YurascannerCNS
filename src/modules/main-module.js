@@ -58,6 +58,7 @@ class MainModule {
         this.discoveredFormsFiltered = new Set();
         this.urlOutputFilepath = util.getOutputFilepath("urls");
         this.formOutputFilepath = util.getOutputFilepath("forms");
+        this.auditFilepath = util.getOutputFilepath("audit");
 
         // Statistics (elapsed time, total request count)
         this.statisticsModule = new StatisticsModule(
@@ -149,9 +150,11 @@ class MainModule {
             await this.pageWrapper.goto(this.startUrl);
             await this.loginModule.loginIfPossible();
         } else {
-            this.tasksModule.readTasksFromFile();
+            await this.tasksModule.readTasksFromFile();
         }
 
+        fs.writeFileSync(this.auditFilepath, `AUDIT LOG - ${new Date().toISOString()}\n`);
+        console.log(infoColor(`[INFO] Explainability and audit data will be written to ${this.auditFilepath}`));
 
         // replay the trace
         this.pageWrapper.loadTrace(this.tasksModule.getCurrentTaskTrace());
@@ -251,11 +254,35 @@ class MainModule {
         // Generate a page representation and give it to the LLM Bridge
         await this.sensors.updateAbstractPage();
         let prompt = await this.generateCrawlingPrompt();
+        let topKInfo = null;
+        let reply = null;
+
+        if (program.opts().topk > 1) {
+            let candidateActions = this.sensors.getCandidateActions();
+            if (candidateActions.length > 0) {
+                let rankingReply = await this.llmBridge.requestApiWithCandidateRanking(
+                    prompt,
+                    candidateActions,
+                    Number(program.opts().topk),
+                );
+
+                topKInfo = this.parseTopKReply(rankingReply);
+                if (topKInfo.command) {
+                    reply = topKInfo.command;
+                    await this.writeAuditEntry(`TOP-K ranking for task ${this.tasksModule.getCurrentTask()} at ${this.pageWrapper.getUrl()}`);
+                    if (topKInfo.topKLines.length) {
+                        await this.writeAuditEntry(`TOP-K candidates:\n${topKInfo.topKLines.join('\n')}`);
+                    }
+                }
+            }
+        }
 
         // Repeat step until valid response is given
         for (let i = 0; i < config.maxInvalidSyntaxReplies; i++) {
             // Interpret the reply and perform the corresponding action
-            let reply = await this.llmBridge.requestApi(prompt);
+            if (!reply) {
+                reply = await this.llmBridge.requestApi(prompt);
+            }
 
             // The STOP command is a special case and is handled directly
             if (reply.toLowerCase().startsWith("stop")) {
@@ -263,12 +290,19 @@ class MainModule {
                     this.tasksModule.getCurrentTask(),
                     `${this.tasksModule.getTaskCounter()}_${this.tasksModule.getTaskStepCounter()}.jpg`,
                 );
+                await this.writeAuditEntry(`STEP STOP for task ${this.tasksModule.getCurrentTask()} at URL ${this.pageWrapper.getUrl()}`);
                 return true;
+            }
+
+            // If top-k mode has chosen a command, prefer it explicitly
+            if (topKInfo && topKInfo.command) {
+                await this.writeAuditEntry(`TOP-K elected command: ${reply}`);
+                reply = topKInfo.command;
             }
 
             let validReply = await this.actuators.parseAbstractAction(reply);
             if (validReply) {
-                // Return value indicates whether the STOP command was used (i.e., whether we should proceed to the next task)
+                await this.writeAuditEntry(`EXECUTED: ${reply} on URL ${this.pageWrapper.getUrl()}`);
                 return false;
             }
 
@@ -276,6 +310,7 @@ class MainModule {
                 "The execution of your last command failed. Details are given in the last of the last steps at " +
                 "the bottom. Now, please answer with a valid prompt. Do not include an apology!\n" +
                 await this.generateCrawlingPrompt();
+            reply = null;
             console.log(
                 errorColor(
                     "The execution of the last command failed due to invalid syntax, retrying...",
@@ -290,12 +325,32 @@ class MainModule {
                 "Maximum number of replies with invalid syntax reached! Proceeding to next task...",
             ),
         );
+        await this.writeAuditEntry(`Task ${this.tasksModule.getCurrentTask()} exceeded invalid response limit at URL ${this.pageWrapper.getUrl()}`);
         return true;
+    }
+
+    parseTopKReply(reply) {
+        let lines = reply.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '');
+        let topKLines = lines.filter((line) => /^\d+\.\s*(CLICK|FILL & SUBMIT FORM|STOP)/i.test(line));
+        let commandMatch = reply.match(/COMMAND:\s*(CLICK\s+\d+|FILL\s*&\s*SUBMIT\s*FORM\s+\d+|STOP)/i);
+        if (!commandMatch) {
+            commandMatch = reply.match(/^(CLICK\s+\d+|FILL\s*&\s*SUBMIT\s*FORM\s+\d+|STOP)/im);
+        }
+        let command = commandMatch ? commandMatch[1].trim() : null;
+        return { command, topKLines };
+    }
+
+    async writeAuditEntry(entry) {
+        fs.appendFileSync(this.auditFilepath, entry + '\n');
     }
 
     async generateCrawlingPrompt() {
         let currentUrl = this.pageWrapper.getUrl();
         let currentPageTitle = await this.pageWrapper.retryOnDestroyedContext(() => this.pageWrapper.getTitle());
+        let candidateList = '';
+        if (program.opts().topk > 1) {
+            candidateList = this.sensors.getCandidateListString();
+        }
 
         return this.template.generateCrawlingPrompt(
             this.sensors.getAbstractPage(),
@@ -305,6 +360,7 @@ class MainModule {
             this.template.getLastCompletedStepsString(
                 this.actuators.getCompletedStepsHistory(),
             ),
+            candidateList,
         );
     }
 

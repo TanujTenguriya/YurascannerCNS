@@ -1,6 +1,4 @@
 # YuraScanner: LLM-Powered Task-Driven Web Security Scanner
-## College Project Documentation
-
 ---
 
 ## 1. PROJECT OVERVIEW
@@ -1082,8 +1080,5 @@ The system successfully demonstrates that Large Language Models can be effective
 
 ---
 
-**Author:** Tanuj  
-**Project Type:** College Security Research Project  
-**Status:** Complete with Full Documentation  
 **Key Files:** README.md, src/modules/main-module.js, src/bridge/llm-bridge.js, src/sensors-actuators/
 
